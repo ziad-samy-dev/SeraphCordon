@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SeraphCordon | Zero-Trust Telemetry & Incident Vault</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --bad: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+    h1 { margin: 0; font-size: 1.6rem; color: var(--accent); letter-spacing: 0.5px; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 24px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+    .stat-val { font-size: 1.25rem; font-weight: 700; margin-top: 6px; word-break: break-all; }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; display: inline-block; }
+    .up { background: rgba(34,197,94,.15); color: var(--ok); }
+    .down { background: rgba(239,68,68,.15); color: var(--bad); }
+    h2 { font-size: 1.1rem; margin: 0 0 12px; color: #f3f4f6; }
+    form { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+    input { background: #0f172a; border: 1px solid var(--border); color: var(--text); padding: 9px 12px; border-radius: 6px; flex: 1; min-width: 180px; }
+    button { background: var(--accent); color: #082f49; border: none; padding: 9px 16px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+    button:hover { opacity: 0.9; }
+    .btn-sm { background: #1e293b; color: var(--accent); border: 1px solid var(--accent); padding: 4px 10px; font-size: 0.78rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .section { margin-bottom: 24px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>SeraphCordon</h1>
+        <div class="subtitle">Zero-Trust, Rate-Limited Cloud-Native Telemetry & Incident Vault</div>
+      </div>
+      <button onclick="refreshAll()">Refresh Now</button>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="stat-label">Serving Gateway Pod</div>
+        <div class="stat-val mono" id="podName">Loading...</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Rate Limit Remaining</div>
+        <div class="stat-val" id="rateLimit">-</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Redis Queue Depth</div>
+        <div class="stat-val" id="queueDepth">-</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Healthy Checks (Recent)</div>
+        <div class="stat-val" id="healthRatio">-</div>
+      </div>
+    </div>
+
+    <div class="card section">
+      <h2>Add Monitored Endpoint</h2>
+      <form onsubmit="addTarget(event)">
+        <input id="tName" placeholder="Target name (e.g. my-service)" required />
+        <input id="tUrl" placeholder="URL (e.g. http://gateway:8000/healthz)" required />
+        <button type="submit">Register Target</button>
+      </form>
+      <div id="formMsg" class="subtitle"></div>
+    </div>
+
+    <div class="card section">
+      <h2>Recent Telemetry & Incident Vault (MinIO S3)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Target</th>
+            <th>Status</th>
+            <th>HTTP</th>
+            <th>Latency</th>
+            <th>Time (UTC)</th>
+            <th>Incident Snapshot</th>
+          </tr>
+        </thead>
+        <tbody id="checksBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card section">
+      <h2>Vault Access Audit Trail (PostgreSQL)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Incident Key</th>
+            <th>Requester IP</th>
+            <th>Action</th>
+            <th>Timestamp</th>
+          </tr>
+        </thead>
+        <tbody id="auditBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    async function loadInfo() {
+      const res = await fetch('/api/info');
+      document.getElementById('podName').textContent = res.headers.get('X-Pod-Name') || 'unknown';
+      const rem = res.headers.get('X-RateLimit-Remaining');
+      const lim = res.headers.get('X-RateLimit-Limit');
+      document.getElementById('rateLimit').textContent = rem !== null ? `${rem} / ${lim}` : '-';
+      if (res.ok) {
+        const data = await res.json();
+        document.getElementById('queueDepth').textContent = data.queue_depth;
+      }
+    }
+
+    async function loadChecks() {
+      const res = await fetch('/api/checks?limit=15');
+      if (!res.ok) return;
+      const rows = await res.json();
+      const upCount = rows.filter(r => r.is_up).length;
+      document.getElementById('healthRatio').textContent = `${upCount} / ${rows.length}`;
+      const tbody = document.getElementById('checksBody');
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td><strong>${r.target_name}</strong><br><span class="subtitle mono">${r.url}</span></td>
+          <td><span class="badge ${r.is_up ? 'up' : 'down'}">${r.is_up ? 'UP' : 'INCIDENT'}</span></td>
+          <td class="mono">${r.status_code}</td>
+          <td class="mono">${r.latency_ms} ms</td>
+          <td class="mono">${r.checked_at.slice(0, 19).replace('T', ' ')}</td>
+          <td>${r.incident_key
+            ? `<button class="btn-sm" onclick="downloadIncident('${r.incident_key}')">Signed Download (5m TTL)</button>`
+            : '<span class="subtitle">-</span>'}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function loadAudit() {
+      const res = await fetch('/api/audit?limit=10');
+      if (!res.ok) return;
+      const rows = await res.json();
+      document.getElementById('auditBody').innerHTML = rows.length
+        ? rows.map(a => `
+          <tr>
+            <td class="mono">${a.incident_key}</td>
+            <td class="mono">${a.requester_ip}</td>
+            <td><span class="badge up">${a.action}</span></td>
+            <td class="mono">${a.created_at.slice(0, 19).replace('T', ' ')}</td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" class="subtitle">No incident snapshots downloaded yet.</td></tr>';
+    }
+
+    async function downloadIncident(key) {
+      const res = await fetch(`/api/vault/sign?key=${encodeURIComponent(key)}`);
+      if (!res.ok) return alert('Failed to sign URL');
+      const data = await res.json();
+      window.open(data.download_url, '_blank');
+      setTimeout(loadAudit, 800);
+    }
+
+    async function addTarget(e) {
+      e.preventDefault();
+      const name = document.getElementById('tName').value.trim();
+      const url = document.getElementById('tUrl').value.trim();
+      const res = await fetch('/api/targets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, url })
+      });
+      const msg = document.getElementById('formMsg');
+      if (res.ok) {
+        msg.textContent = `Registered "${name}" — next probe cycle will check it.`;
+        e.target.reset();
+      } else {
+        msg.textContent = 'Error registering target (or rate limit reached).';
+      }
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadInfo(), loadChecks(), loadAudit()]);
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 12000);
+  </script>
+</body>
+</html>
