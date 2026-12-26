@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.pem
+*.key
+*.crt
+certs/
+.DS_Store
+.vscode/
+.idea/
