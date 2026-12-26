@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: synthetic-prober
+  namespace: seraphcordon
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: prober
+            tier: monitoring
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: prober
+              image: seraphcordon/prober:1.0.0
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                allowPrivilegeEscalation: false
+              envFrom:
+                - configMapRef:
+                    name: seraphcordon-config
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: telemetry-cleaner
+  namespace: seraphcordon
+spec:
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: cleaner
+            tier: maintenance
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: cleaner
+              image: postgres:16.6-alpine
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - secretRef:
+                    name: seraphcordon-secrets
+              command:
+                - sh
+                - -c
+                - psql "$DATABASE_URL" -c "DELETE FROM checks WHERE checked_at < NOW() - INTERVAL '24 hours';"
